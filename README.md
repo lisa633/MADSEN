@@ -1,4 +1,4 @@
-# MONTROSE
+# MADSEN
 
 Implements the model described in the paper MADSEN: Multi-Agent Dialogue Simulation and Meta-Self-Refinement for Cross-Domain Rumor Detection.
 
