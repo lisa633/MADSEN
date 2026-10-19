@@ -1489,7 +1489,7 @@ if __name__ == '__main__':
     #                  for idx, dname in enumerate(events_list)]
     target_events = [os.path.join(data_dir1, events_list[domain_ID])]
     test_event_name = events_list[domain_ID]
-    data_dir2 = r"../../autodl-tmp/data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name
+    data_dir2 = r"../../autodl-tmp/data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name #replace with your synthetic data dir
     #train_set, labeled_target, val_set, test_set, unlabeled_target
     source_domain, labeled_target, val_set, test_set, unlabeled_target = load_data(
         source_events, target_events, fewShotCnt, unlabeled_ratio=0.3
@@ -1516,16 +1516,12 @@ if __name__ == '__main__':
         if gen_dataset.data[d_ID]['label'] == "rumours":
             
             rumor_count += 1
-            #控制rumor数量(即label为1的样本)
-            if rumor_count % 2 == 0:
-                gen_target.data[d_ID] = gen_dataset.data[d_ID]
-                actual_rumor += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_rumor += 1
         else:
             non_rumor_count += 1
-            #控制non-rumor数量(即label为0的样本)
-            if non_rumor_count % 2 == 0:
-                gen_target.data[d_ID] = gen_dataset.data[d_ID]
-                actual_non += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_non += 1
         
     print("rumor:", actual_rumor)
     print("non rumor:", actual_non)
@@ -1577,9 +1573,9 @@ if __name__ == '__main__':
         )
     else:
         for epoch in range(2):
-            trainer.optimizeDiscriminator(model, source_domain, unlabeled_target, max_step=500)
+            trainer.optimizeDiscriminator(model, source_domain, new_unlabeled_target, max_step=500)
         torch.save(trainer.domain_discriminator.state_dict(), f"../../autodl-tmp/pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl")
-    trainer.Training(model, source_domain, unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8)     
+    trainer.Training(model, source_domain, new_unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8)     
 
 
     
