@@ -757,9 +757,9 @@ class MCMCBiGCNTrainer(MetaBiGCNTrainer, FastBiGCNDataset):
         else:
             idxs = [*range(len(dataset))] * 2
 
-        tok = GPT2Tokenizer.from_pretrained("/data/run01/scz3924/hezj/MetaGenerator/MetaGraphAug/gpt2")
+        tok = GPT2Tokenizer.from_pretrained("./gpt2")
         # tok.model_max_length = 128
-        gpt2 = GPT2LMHeadModel.from_pretrained("/data/run01/scz3924/hezj/MetaGenerator/MetaGraphAug/gpt2").cuda()
+        gpt2 = GPT2LMHeadModel.from_pretrained("./gpt2").cuda()
         from transformers import pipeline
 
         lm_generator = pipeline('text-generation', model=gpt2, tokenizer=tok,
@@ -1243,7 +1243,8 @@ class DgMSTF_Trainer(MetaLearningFramework):
 
     ### self-training parameters
     threshold = 0.7
-    inner_epochs = 300
+    inner_epochs = 1
+    retrain_max_step = 300  # cap ModelRetraining steps (paper Table S-3)
 
     ### sharpness-aware parameters
     epsilon_ball = 5e-5
@@ -1396,18 +1397,34 @@ class DgMSTF_Trainer(MetaLearningFramework):
         pseudo_set.valid_indexs = [idx for idx in range(len(pseudo_set)) if not (idx in pseudo_set.expand_idxs)]
         
     # #model1, [source_domain], unlabeled_target, val_set, test_target,test_target.labelTensor().argmax(dim=1), max_epoch=self.inner_epochs
-    def ModelRetraining(self, model:TwitterTransformer, source_domain: MetaMCMCDataset, pseudo_target: PseudoDataset,  test_label: torch.Tensor, dev_eval=None, test_eval=None, max_epoch=2,temperature = 1.0):
+    def ModelRetraining(self, model:TwitterTransformer, source_domain: MetaMCMCDataset, pseudo_target: PseudoDataset,  test_label: torch.Tensor, dev_eval=None, test_eval=None, max_epoch=2, temperature=1.0, max_step=None):
+        if max_step is None:
+            max_step = int(getattr(self, "retrain_max_step", 300))
         model_optim = torch.optim.Adam([
             {'params': model.parameters(), 'lr': self.lr4model}
         ])
         cockpit = Cockpit(model.rdm_cls.parameters(), quantities=quantities)
         step = 0
         best_acc = 0
+        # few-shot labeled target shares CE with source (true labels); UT contributes via pseudo labels
+        train_sources = [source_domain]
+        if self.labeled_target is not None and len(self.labeled_target) > 0:
+            train_sources.append(self.labeled_target)
+            print(f"[ModelRetraining] mix labeled_target n={len(self.labeled_target)} "
+                  f"into CE with source n={len(source_domain)}")
+        print(f"[ModelRetraining] max_step={max_step}, max_epoch={max_epoch}")
+        stop = False
         for epoch in range(max_epoch):
-            for batch in DgMSTF_Loader([source_domain], pseudo_target,
+            if stop:
+                break
+            for batch in DgMSTF_Loader(train_sources, pseudo_target,
                                         batch_size=self.max_batch_size,
                                         source_ratio=self.train_mix_ratio,
                                         reshuffle=True):
+                if step >= max_step:
+                    print(f"[ModelRetraining] reached max_step={max_step}, stop")
+                    stop = True
+                    break
 
                 if step%self.alternate_gap == 0:
                     self.domainAdverPerturb(model, source_domain, pseudo_target)
@@ -1464,8 +1481,11 @@ class DgMSTF_Trainer(MetaLearningFramework):
             dataset.initConfidence(confidence.cpu().tolist())
     # #model1, [source_domain], unlabeled_target, val_set, test_target, max_iterate=100
     def Training(self, model:VirtualModel, source_domain:MetaMCMCDataset, unlabeled_target:PseudoDataset, test_set: PseudoDataset, dev_eval=None, test_eval=None,
-                        max_iterate=100):
+                        max_iterate=100, labeled_target=None):
         self.iterate = 0
+        self.labeled_target = labeled_target
+        if self.labeled_target is not None:
+            print(f"[Training] labeled_target (few-shot) n={len(self.labeled_target)} will be used in ModelRetraining")
         for iterate in range(max_iterate):
             self.PseudoLabeling(model, unlabeled_target)
             self.Selection(unlabeled_target)
@@ -1475,7 +1495,7 @@ class DgMSTF_Trainer(MetaLearningFramework):
             self.iterate += 1
 
 if __name__ == '__main__':
-    data_dir1 = r"../../autodl-tmp/data/pheme-rnr-dataset/"
+    data_dir1 = r"./data/pheme-rnr-dataset/"
     
 #     os.environ['CUDA_VISIBLE_DEVICES'] = "0" 
 
@@ -1489,7 +1509,7 @@ if __name__ == '__main__':
     #                  for idx, dname in enumerate(events_list)]
     target_events = [os.path.join(data_dir1, events_list[domain_ID])]
     test_event_name = events_list[domain_ID]
-    data_dir2 = r"../../autodl-tmp/data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name #replace with your synthetic data dir
+    data_dir2 = r"./data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name #replace with your synthetic data dir
     #train_set, labeled_target, val_set, test_set, unlabeled_target
     source_domain, labeled_target, val_set, test_set, unlabeled_target = load_data(
         source_events, target_events, fewShotCnt, unlabeled_ratio=0.3
@@ -1533,32 +1553,32 @@ if __name__ == '__main__':
 ###############################################################
 
 
-    logDir = f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/"
+    logDir = f"./pkl/GpDANN/{test_event_name}/"
 
     print("%s : (dev event)/(test event)/(train event) = %3d/%3d/%3d" % (
         test_event_name, len(val_set), len(test_set), len(source_domain)))
     # print("\n\n===========%s Train===========\n\n" % te.data[te.data_ID[0]]['event'])
     print("\n\n===========%s Out Domain Train===========\n\n" % test_event_name)
 
-    bertPath = r"../../autodl-tmp/bert_en"
+    bertPath = r"./bert_en"
     model = obtain_Transformer(bertPath)
     source_domain.initGraph()
     dev_eval = TransformerEvaluator(val_set, batch_size=20)
     te_eval = TransformerEvaluator(test_set, batch_size=20)
     trainer = MCMCBiGCNTrainer(logDir, None, model_rename=False, beam_K=3, batch_dir=f"./aug_dir4")
-    if os.path.exists(f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"):
-        model.load_model(f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")
+    if os.path.exists(f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"):
+        model.load_model(f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")
     else:
         trainer.fit(model, source_domain, dev_eval, te_eval, batch_size=32, grad_accum_cnt=1, learning_rate=2e-5,
                 max_epochs=20,
                 model_file=os.path.join(logDir, f'BiGCN_{test_event_name}.pkl'))
-        if os.path.exists(f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"):
-            model.load_model(f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")
+        if os.path.exists(f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"):
+            model.load_model(f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")
         else:
-            model.save_model(f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")    
+            model.save_model(f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl")    
 
     #可以考虑修改的参数包括learning_rate,epsolon_ball,G_lr,D_lr,dStep
-    trainer = DgMSTF_Trainer(random_seed=10086, log_dir=logDir, suffix=f"{test_event_name}_FS{fewShotCnt}",model_file=f"../../autodl-tmp/pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl", domain_num=5,class_num=2, temperature=0.05, learning_rate=5e-5, batch_size=32, epsilon_ball=5e-4, Lambda=0.1, G_lr = 5e-4, D_lr=2e-4, valid_every=10, dStep=20) 
+    trainer = DgMSTF_Trainer(random_seed=10086, log_dir=logDir, suffix=f"{test_event_name}_FS{fewShotCnt}",model_file=f"./pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl", domain_num=5,class_num=2, temperature=0.05, learning_rate=5e-5, batch_size=32, epsilon_ball=5e-4, Lambda=0.1, G_lr = 5e-4, D_lr=2e-4, valid_every=10, dStep=20) 
     bert_config = BertConfig.from_pretrained(bertPath,num_labels = 2)
     model_device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
     discriminator = DomainDiscriminator(hidden_size=bert_config.hidden_size,
@@ -1567,19 +1587,19 @@ if __name__ == '__main__':
                                         domain_num=5)
     trainer.domain_discriminator = discriminator
     print("being domain discriminate!")
-    if os.path.exists(f"../../autodl-tmp/pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl"):
+    if os.path.exists(f"./pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl"):
         trainer.domain_discriminator.load_state_dict(
-            torch.load(f"../../autodl-tmp/pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl")
+            torch.load(f"./pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl")
         )
     else:
         for epoch in range(2):
             trainer.optimizeDiscriminator(model, source_domain, new_unlabeled_target, max_step=500)
-        torch.save(trainer.domain_discriminator.state_dict(), f"../../autodl-tmp/pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl")
-    trainer.Training(model, source_domain, new_unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8)     
+        torch.save(trainer.domain_discriminator.state_dict(), f"./pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl")
+    trainer.Training(model, source_domain, new_unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8, labeled_target=labeled_target)     
 
 
     
-#     if os.path.exists(f"../../autodl-tmp/pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl"):
-#         model.load_model(f"../../autodl-tmp/pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl")
+#     if os.path.exists(f"./pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl"):
+#         model.load_model(f"./pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl")
 
 #     trainer.evaluateSmoothness(model,test_set,num_samples=100)
