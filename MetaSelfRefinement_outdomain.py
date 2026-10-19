@@ -1603,16 +1603,12 @@ if __name__ == '__main__':
         if gen_dataset.data[d_ID]['label'] == "rumours":
             
             rumor_count += 1
-            #控制rumor数量(即label为1的样本)
-            if rumor_count % 1 == 0:
-                gen_target.data[d_ID] = gen_dataset.data[d_ID]
-                actual_rumor += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_rumor += 1
         else:
             non_rumor_count += 1
-            #控制non-rumor数量(即label为0的样本)
-            if non_rumor_count % 1 == 0:
-                gen_target.data[d_ID] = gen_dataset.data[d_ID]
-                actual_non += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_non += 1
         
     print("rumor:", actual_rumor)
     print("non rumor:", actual_non)
