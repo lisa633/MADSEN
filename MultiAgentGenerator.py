@@ -983,8 +983,8 @@ if __name__ == '__main__':
     if os.environ.get("OMP_NUM_THREADS", "").strip() in ("", "0"):
         os.environ["OMP_NUM_THREADS"] = "1"
 
-    data_dir1 = r"../../autodl-tmp/data/pheme-rnr-dataset/"
-#     data_dir1 = r"../../autodl-tmp/data/test/"
+    data_dir1 = r"./data/pheme-rnr-dataset/"
+#     data_dir1 = r"./data/test/"
 
     os.environ['CUDA_VISIBLE_DEVICES'] = "0"
 
@@ -1005,7 +1005,7 @@ if __name__ == '__main__':
     source_domain, labeled_target, val_set, test_set, unlabeled_target = load_data(
         source_events, target_events, fewShotCnt, unlabeled_ratio=0.3
     )
-    bertPath = r"../../autodl-tmp/bert_en"
+    bertPath = r"./bert_en"
     bert_config = BertConfig.from_pretrained(bertPath, num_labels=2)
     model_device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
@@ -1014,8 +1014,8 @@ if __name__ == '__main__':
     _progress(f"[2/5] building source graphs initGraph ({len(source_domain)} trees, can take a few min)...")
     source_domain.initGraph()
 
-    model_pkl = f"../../autodl-tmp/pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"
-    disc_pkl = f"../../autodl-tmp/pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl"
+    model_pkl = f"./pkl/GpDANN/{test_event_name}/BiGCN_{test_event_name}.pkl"
+    disc_pkl = f"./pkl/GpDANN/DomainDiscriminator_{test_event_name}.pkl"
     _progress(f"[3/5] loading checkpoints:\n  model={model_pkl}\n  disc={disc_pkl}")
     if os.path.exists(model_pkl):
         model.load_model(model_pkl)
