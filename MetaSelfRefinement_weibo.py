@@ -1311,7 +1311,7 @@ class DgMSTF_Trainer(MetaLearningFramework):
 
     ### self-training parameters
     threshold = 0.7
-    inner_epochs = 1
+    inner_epochs = 300
 
     ### sharpness-aware parameters
     epsilon_ball = 5e-5
