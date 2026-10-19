@@ -16,142 +16,76 @@ from BaseModel.BiGCN_Utils.GraphRumorDect import BiGCNRumorDetecV2
 from BaseModel.modeling_bert import *
 from transformers.models.bert import BertConfig, BertTokenizer
 
-QWEN_PATH = os.environ.get("QWEN_PATH", "")
-LLM_MAX_NEW_TOKENS = int(os.environ.get("LLM_MAX_NEW_TOKENS", "48"))  # shorter = faster
-LLM_TEMPERATURE = float(os.environ.get("LLM_TEMPERATURE", "0"))  # 0 = greedy (stable on torch 1.10)
+# Qwen official API (DashScope OpenAI-compatible), same style as MCTS_Generator_MCMC.py
+from openai import OpenAI
+
+QWEN_API_KEY = os.environ.get(
+    "DASHSCOPE_API_KEY",
+    os.environ.get("QWEN_API_KEY", "sk-xxx"),
+)
+QWEN_BASE_URL = os.environ.get(
+    "QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+)
+QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen-turbo")  # https://help.aliyun.com/zh/model-studio/getting-started/models
+LLM_MAX_NEW_TOKENS = int(os.environ.get("LLM_MAX_NEW_TOKENS", "48"))
+LLM_TEMPERATURE = float(os.environ.get("LLM_TEMPERATURE", "0"))
 
 _llm = None
 _llm_lock = threading.Lock()
 
 
-def _patch_fsdp_compat():
-    """Avoid ModuleNotFoundError: torch.distributed.fsdp on old PyTorch."""
-    try:
-        import torch.distributed.fsdp  # noqa: F401
-        return
-    except Exception:
-        pass
+class QwenAPILLM:
+    """Qwen via DashScope OpenAI-compatible Chat Completions API."""
 
-    def _is_fsdp_managed_module(module):
-        return False
-
-    try:
-        import transformers.integrations.fsdp as fsdp_mod
-        fsdp_mod.is_fsdp_managed_module = _is_fsdp_managed_module
-    except Exception:
-        pass
-    try:
-        import transformers.generation.utils as gen_utils
-        if hasattr(gen_utils, "is_fsdp_managed_module"):
-            gen_utils.is_fsdp_managed_module = _is_fsdp_managed_module
-    except Exception:
-        pass
-
-
-class LocalQwenLLM:
-    """Local HF Qwen chat model with a generate lock for multi-thread MCTS."""
-
-    def __init__(self, model_path: str, max_new_tokens: int = 96, temperature: float = 0.0):
-        import transformers
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        ver = tuple(int(x) for x in transformers.__version__.split(".")[:2])
-        if ver < (4, 37):
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str,
+        model: str = "qwen-plus",
+        max_new_tokens: int = 48,
+        temperature: float = 0.0,
+    ):
+        if not api_key:
             raise RuntimeError(
-                f"transformers=={transformers.__version__} too old; "
-                f"pip install -U 'transformers>=4.37.0'"
+                "Missing Qwen API key. Set DASHSCOPE_API_KEY or QWEN_API_KEY."
             )
-        _patch_fsdp_compat()
-
+        self.model = model
         self.max_new_tokens = max_new_tokens
         self.temperature = temperature
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"[llm] loading local Qwen from {model_path} on {self.device} "
-              f"(transformers={transformers.__version__}, torch={torch.__version__})")
-
-        self.tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.tokenizer.padding_side = "left"
-
-        torch_mm = tuple(int(x) for x in torch.__version__.split("+")[0].split(".")[:2])
-        dtype = torch.float32 if (self.device == "cuda" and torch_mm <= (1, 10)) else (
-            torch.float16 if self.device == "cuda" else torch.float32
+        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        print(
+            f"[llm] Qwen API ready | model={self.model} base_url={base_url} "
+            f"max_tokens={self.max_new_tokens} temperature={self.temperature}"
         )
-        if dtype == torch.float32 and self.device == "cuda":
-            print("[llm] torch<=1.10: using float32 for numeric stability")
-
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_path,
-            torch_dtype=dtype,
-            device_map="auto" if self.device == "cuda" else None,
-            trust_remote_code=True,
-        )
-        if self.device == "cpu":
-            self.model = self.model.to(self.device)
-        self.model.eval()
-        print(f"[llm] ready | max_new_tokens={self.max_new_tokens} temperature={self.temperature}")
 
     def chat(self, system_prompt: str, user_prompt: str) -> str:
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
-        if hasattr(self.tokenizer, "apply_chat_template"):
-            prompt = self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
-        else:
-            prompt = system_prompt + "\n\n" + user_prompt + "\n\nAssistant:"
-
-        enc = self.tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=1024,
-        )
-        enc = {k: v.to(self.model.device) for k, v in enc.items()}
-        input_len = enc["input_ids"].shape[1]
-
-        use_sample = self.temperature is not None and self.temperature > 1e-6
-        gen_kwargs = {
-            "max_new_tokens": self.max_new_tokens,
-            "pad_token_id": self.tokenizer.pad_token_id,
-            "eos_token_id": self.tokenizer.eos_token_id,
-            "do_sample": bool(use_sample),
-            "use_cache": True,
+        kwargs = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "max_tokens": self.max_new_tokens,
         }
-        if use_sample:
-            gen_kwargs["temperature"] = max(float(self.temperature), 0.05)
-            gen_kwargs["top_p"] = 0.9
+        if self.temperature is not None and self.temperature > 1e-6:
+            kwargs["temperature"] = float(self.temperature)
+        else:
+            kwargs["temperature"] = 0.0
 
-        with torch.inference_mode():
-            try:
-                out = self.model.generate(**enc, **gen_kwargs)
-            except RuntimeError as e:
-                msg = str(e).lower()
-                if use_sample and ("nan" in msg or "inf" in msg or "probability" in msg):
-                    gen_kwargs["do_sample"] = False
-                    gen_kwargs.pop("temperature", None)
-                    gen_kwargs.pop("top_p", None)
-                    out = self.model.generate(**enc, **gen_kwargs)
-                else:
-                    raise
-
-        gen_ids = out[0][input_len:]
-        pad_id = self.tokenizer.pad_token_id
-        if pad_id is not None:
-            gen_ids = gen_ids[gen_ids != pad_id]
-        return self.tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+        completion = self.client.chat.completions.create(**kwargs)
+        text = completion.choices[0].message.content
+        return (text or "").strip()
 
 
-def get_llm() -> LocalQwenLLM:
+def get_llm() -> QwenAPILLM:
     global _llm
     if _llm is None:
         with _llm_lock:
             if _llm is None:
-                _llm = LocalQwenLLM(
-                    model_path=QWEN_PATH,
+                _llm = QwenAPILLM(
+                    api_key=QWEN_API_KEY,
+                    base_url=QWEN_BASE_URL,
+                    model=QWEN_MODEL,
                     max_new_tokens=LLM_MAX_NEW_TOKENS,
                     temperature=LLM_TEMPERATURE,
                 )
@@ -170,10 +104,10 @@ domain_ID = 0
 temperature = 0.1
 beam_K = 3
 kappa = 0.8
-# Parallel sample workers. Local LLM generate is serialized via _llm_lock.
-# Default 1: multi-thread + CUDA (DataParallel) often looks hung / can deadlock.
-NUM_WORKERS = int(os.environ.get("NUM_WORKERS", "1"))
-MCTS_ITERS = int(os.environ.get("MCTS_ITERS", "20"))  # 20 is usually enough with early-stop
+# Parallel sample workers. API calls can run concurrently; raise NUM_WORKERS if needed.
+# Domain model forward is still serialized via _model_lock.
+NUM_WORKERS = int(os.environ.get("NUM_WORKERS", "4"))
+MCTS_ITERS = int(os.environ.get("MCTS_ITERS", "30"))  # 30 is usually enough with early-stop
 MCTS_THRESHOLD = float(os.environ.get("MCTS_THRESHOLD", "0.7"))
 # Cap LLM calls per sample (modify/add). Remaining iters only do delete (no LLM).
 MCTS_MAX_LLM_CALLS = int(os.environ.get("MCTS_MAX_LLM_CALLS", "12"))
@@ -193,7 +127,7 @@ MCTS_RETURN_BEST = os.environ.get("MCTS_RETURN_BEST", "1").strip() not in ("0", 
 SAVE_EVERY = int(os.environ.get("SAVE_EVERY", "5"))
 # Resume from existing cache under event_dir (skip already accepted IDs).
 RESUME = os.environ.get("RESUME", "1").strip() not in ("0", "false", "False")
-GEN_NUM = int(os.environ.get("GEN_NUM", "1000"))  # target #accepted trees; keep generating until filled
+GEN_NUM = int(os.environ.get("GEN_NUM", "3000"))  # target #accepted trees; keep generating until filled
 SAMPLE_SEED = int(os.environ.get("SAMPLE_SEED", "42"))
 VERBOSE = os.environ.get("VERBOSE", "0").strip() in ("1", "true", "True")
 _target_sents_cache = None
@@ -1102,7 +1036,7 @@ if __name__ == '__main__':
     model.eval()
     discriminator.eval()
 
-    _progress("[4/5] loading local Qwen (largest step; watch GPU with nvidia-smi)...")
+    _progress("[4/5] init Qwen official API client...")
     get_llm()
 
     _target_sents_cache = build_target_sent_cache(unlabeled_target)
@@ -1138,7 +1072,7 @@ if __name__ == '__main__':
         f"generating until {GEN_NUM} accepted | NUM_WORKERS={NUM_WORKERS} "
         f"MCTS_ITERS={MCTS_ITERS} THRESHOLD={MCTS_THRESHOLD} MAX_LLM={MCTS_MAX_LLM_CALLS} PATIENCE={MCTS_PATIENCE}"
     )
-    _progress("note: each sample may call local Qwen up to ~MCTS_ITERS times; first sample can take several minutes")
+    _progress("note: each sample may call Qwen API up to ~MCTS_MAX_LLM_CALLS times")
     t0 = time.time()
 
     def _job(d_ID):
