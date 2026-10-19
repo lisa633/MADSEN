@@ -1576,39 +1576,35 @@ if __name__ == '__main__':
     
 ###########################################################
     #加载生成数据集
-#     data_dir3 = r"../../autodl-tmp/data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name
-#     print(data_dir3)
-#     gen_dataset = MetaMCMCDataset()
-#     gen_dataset.load_data_fast(data_dir3)
+    data_dir3 = r"../../autodl-tmp/data/pheme-rnr-dataset/qwen_gen_from_source/" + test_event_name
+    print(data_dir3)
+    gen_dataset = MetaMCMCDataset()
+    gen_dataset.load_data_fast(data_dir3)
     
-#     gen_target = MetaMCMCDataset()
-#     gen_target.data = {}
-#     rumor_count = 0
-#     non_rumor_count = 0
-#     actual_non = 0
-#     actual_rumor = 0
-#     gen_dataset.data_ID = random.sample(gen_dataset.data_ID, len(gen_dataset.data_ID))
-#     for i,d_ID in enumerate(gen_dataset.data_ID):
-#         if gen_dataset.data[d_ID]['label'] == "rumours":
+    gen_target = MetaMCMCDataset()
+    gen_target.data = {}
+    rumor_count = 0
+    non_rumor_count = 0
+    actual_non = 0
+    actual_rumor = 0
+    gen_dataset.data_ID = random.sample(gen_dataset.data_ID, len(gen_dataset.data_ID))
+    for i,d_ID in enumerate(gen_dataset.data_ID):
+        if gen_dataset.data[d_ID]['label'] == "rumours":
             
-#             rumor_count += 1
-#             #控制rumor数量(即label为1的样本)
-#             if rumor_count % 1 == 0:
-#                 gen_target.data[d_ID] = gen_dataset.data[d_ID]
-#                 actual_rumor += 1
-#         else:
-#             non_rumor_count += 1
-#             #控制non-rumor数量(即label为0的样本)
-#             if non_rumor_count % 1 == 0:
-#                 gen_target.data[d_ID] = gen_dataset.data[d_ID]
-#                 actual_non += 1
+            rumor_count += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_rumor += 1
+        else:
+            non_rumor_count += 1
+            gen_target.data[d_ID] = gen_dataset.data[d_ID]
+            actual_non += 1
         
-#     print("rumor:", actual_rumor)
-#     print("non rumor:", actual_non)
-# #     random.sample(gen_dataset.data_ID,1500)
-#     gen_target.dataclear()
-#     data_list = [unlabeled_target,gen_target]
-#     new_unlabeled_target = reduce(Merge_data,data_list)
+    print("rumor:", actual_rumor)
+    print("non rumor:", actual_non)
+#     random.sample(gen_dataset.data_ID,1500)
+    gen_target.dataclear()
+    data_list = [unlabeled_target,gen_target]
+    new_unlabeled_target = reduce(Merge_data,data_list)
 
 ###############################################################
 
@@ -1652,9 +1648,9 @@ if __name__ == '__main__':
         )
     else:
         for epoch in range(2):
-            trainer.optimizeDiscriminator(model, source_domain, unlabeled_target, max_step=500)
+            trainer.optimizeDiscriminator(model, source_domain, new_unlabeled_target, max_step=500)
         torch.save(trainer.domain_discriminator.state_dict(), f"../../autodl-tmp/pkl/GpDANN/Twitter/DomainDiscriminator_{test_event_name}.pkl")
-    trainer.Training(model, source_domain, unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8) 
+    trainer.Training(model, source_domain, new_unlabeled_target, test_set, dev_eval, te_eval, max_iterate=8) 
     
 #     if os.path.exists(f"../../autodl-tmp/pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl"):
 #         model.load_model(f"../../autodl-tmp/pkl/GpDANN/DgMSTF_{test_event_name}_FS{fewShotCnt}.pkl")
