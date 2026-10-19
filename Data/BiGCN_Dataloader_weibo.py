@@ -584,7 +584,7 @@ class Covid19(MetaMCMCDataset):
 
     def dataclear(self, post_fn=1):
         label_dict = dict()
-        with open(f"/root/autodl-tmp/data/Weibo/covid19/weibo_covid19_label.txt") as fr:
+        with open(f"./data/Weibo/covid19/weibo_covid19_label.txt") as fr:
             lines = [line.strip('\n') for line in fr]
         items = [line.split('\t') for line in lines]
         for item in items:
@@ -819,7 +819,7 @@ class Weibo(MetaMCMCDataset):
 
     def dataclear(self, post_fn=1):
         label_dict = dict()
-        with open(f"/root/autodl-tmp/data/Weibo/old/Weibo.txt") as fr:
+        with open(f"./data/Weibo/old/Weibo.txt") as fr:
             lines = [line.strip('\n') for line in fr]
         items = [line.split('\t') for line in lines]
         for item in items:
