@@ -185,7 +185,7 @@ class MetaMCMCDataset(FastBiGCNDataset):
     def get_instance_weights(self):
         return self.instance_weights
 
-    def load_data_fast(self, data_prefix="~/autodl-tmp/data", min_len=-1):
+    def load_data_fast(self, data_prefix="./data", min_len=-1):
 
         super().load_data_fast(data_prefix)
         self.instance_weights = torch.ones([len(self.data_ID)], dtype=torch.float32, device=torch.device('cuda'))
@@ -339,7 +339,7 @@ class Twitter15(MetaMCMCDataset):
         for i in range(len(self.data_ID)):  # pre processing the extra informations
             self.data_len.append(len(self.data[self.data_ID[i]]['text']))
 
-            label_file = f"/data/run01/scz3924/hezj/da-mstf/t1516_text/preprocessed_data/label_15.json"
+            label_file = f"./data/t1516/label_15.json"
 
             label_data = json.load(open(label_file, mode="r", encoding="utf-8"))
 
@@ -419,7 +419,7 @@ class Twitter16(MetaMCMCDataset):
         for i in range(len(self.data_ID)):  # pre processing the extra informations
             self.data_len.append(len(self.data[self.data_ID[i]]['text']))
 
-            label_file = f"/data/run01/scz3924/hezj/da-mstf/t1516_text/preprocessed_data/label_16.json"
+            label_file = f"./data/t1516/label_16.json"
 
             label_data = json.load(open(label_file, mode="r", encoding="utf-8"))
 
